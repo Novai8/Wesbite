@@ -1,74 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ProductCard } from "@/components/product-card";
 import type { CategoryTab } from "@/lib/category-tabs";
 import type { Category, Product } from "@/lib/types";
-
-/**
- * Electronics showcase.
- *
- * The video is ONE pre-merged file (`/videos/category/electronics.mp4`) built
- * from the three supplied clips in the order laptop → phone → watch.
- *
- * Each segment is a still of that clip's finished product, then the clip. The
- * still is taken from the clip's own last frame (the transport streams carry
- * burned-in text, so no other frame is honest), and the label is shown over it,
- * so the title on screen names the product the viewer is looking at. At the end
- * the player restarts one clip length early, inside the watch clip's own still
- * tail, so the jump lands between two near-identical frames instead of cutting
- * in mid-motion.
- *
- * Labels rotate with the clip, not just with the arrows: the arrows step by
- * clip, so "NEXT" skips the hold it is sitting in.
- */
-
-const CLIP_SECONDS = 10.0417;
-const FPS = 24;
-
-type Clip = {
-  poster: string;
-  label: string;
-  /** Seconds of finished-product still shown BEFORE this clip starts. */
-  hold: number;
-};
-
-const BASE = "/videos/category";
-
-/** Order is deliberate: laptop, phone, watch. */
-const VIDEO_SRC = `${BASE}/electronics.mp4`;
-
-const CLIPS: Clip[] = [
-  { poster: `${BASE}/laptop-poster.jpg`, label: "Laptop", hold: 2.8 },
-  { poster: `${BASE}/phone-poster.jpg`, label: "Phone", hold: 5.8 },
-  { poster: `${BASE}/watch-poster.jpg`, label: "Watch", hold: 9.8 },
-];
-
-// A cycle is three (hold + clip) pairs.
-const CYCLE_SECONDS = CLIPS.reduce((total, clip) => total + clip.hold + CLIP_SECONDS, 0);
-
-/** Each segment is [still of the finished product][the clip], in order. */
-const SEGMENT_STARTS = (() => {
-  const starts: number[] = [];
-  let cursor = 0;
-  for (const clip of CLIPS) {
-    starts.push(cursor);
-    cursor += clip.hold + CLIP_SECONDS;
-  }
-  return starts;
-})();
-
-function clipNumber(time: number): number {
-  let index = 0;
-  for (let cursor = 0; cursor < CLIPS.length; cursor += 1) {
-    if (time + 1 / FPS >= SEGMENT_STARTS[cursor]) index = cursor;
-  }
-  return index;
-}
-
-/** Hand back to the start inside the last clip, one clip length before the end. */
-const RELAY_TIME = CLIP_SECONDS;
 
 type Props = {
   tab: CategoryTab;
@@ -76,54 +12,51 @@ type Props = {
   shelves: Category[];
 };
 
+const BASE = "/videos/category";
+const VIDEO_SECONDS_PER_PRODUCT = 10.0417;
+const CLIPS = [
+  { poster: `${BASE}/laptop-poster.jpg`, label: "Laptop" },
+  { poster: `${BASE}/phone-poster.jpg`, label: "Phone" },
+  { poster: `${BASE}/watch-poster.jpg`, label: "Watch" },
+] as const;
+
+/**
+ * The three product sequences are already combined into one continuous video.
+ * Their matching boundary frames are intentional, so playback must never seek
+ * backwards early, insert poster holds, or change playbackRate.
+ */
+function clipAtTime(time: number): number {
+  return Math.min(
+    CLIPS.length - 1,
+    Math.max(0, Math.floor(time / VIDEO_SECONDS_PER_PRODUCT)),
+  );
+}
+
 export function CategoryShowcase({ tab, products, shelves }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [clipIndex, setClipIndex] = useState(0);
-  const [motionOk, setMotionOk] = useState(false);
 
-  useEffect(() => {
-    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const sync = () => setMotionOk(!query.matches);
-    sync();
-    query.addEventListener("change", sync);
-    return () => query.removeEventListener("change", sync);
-  }, []);
-
-  /** Move to a clip boundary; the `timeupdate` handler then re-reads the label. */
-  const jumpTo = useCallback((time: number) => {
+  const jumpTo = useCallback((index: number) => {
     const video = videoRef.current;
     if (!video) return;
-    video.currentTime = time;
-    if (motionOk) void video.play().catch(() => undefined);
-  }, [motionOk]);
+    video.currentTime = index * VIDEO_SECONDS_PER_PRODUCT;
+    setClipIndex(index);
+    void video.play().catch(() => undefined);
+  }, []);
 
-  const step = useCallback(
-    (direction: 1 | -1) => {
-      const video = videoRef.current;
-      if (!video) return;
-      // An arrow moves between items and always lands on the hold, so the
-      // picture changes on every press. Only an arrow walks backwards; the
-      // auto loop always runs forward.
-      const current = clipNumber(video.currentTime);
-      const next = (current + direction + CLIPS.length) % CLIPS.length;
-      setClipIndex(next);
-      jumpTo(SEGMENT_STARTS[next]);
-    },
-    [jumpTo],
-  );
+  const step = useCallback((direction: 1 | -1) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const current = clipAtTime(video.currentTime);
+    jumpTo((current + direction + CLIPS.length) % CLIPS.length);
+  }, [jumpTo]);
 
   const handleTimeUpdate = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
-    const time = video.currentTime;
-    const next = clipNumber(time);
-    setClipIndex((previous) => (previous === next ? previous : next));
-    // Restart one clip length before the end, inside the last clip's still
-    // tail, so the jump lands between two near-identical frames.
-    if (time >= CYCLE_SECONDS - RELAY_TIME) jumpTo(SEGMENT_STARTS[0]);
-  }, [jumpTo]);
-
-  const handleEnded = useCallback(() => jumpTo(SEGMENT_STARTS[0]), [jumpTo]);
+    const next = clipAtTime(video.currentTime);
+    setClipIndex((previous) => previous === next ? previous : next);
+  }, []);
 
   const firstShelf = shelves[0];
 
@@ -134,17 +67,17 @@ export function CategoryShowcase({ tab, products, shelves }: Props) {
           ref={videoRef}
           className="category-stage-video"
           poster={CLIPS[0].poster}
-          autoPlay={motionOk}
+          autoPlay
+          loop
           muted
           playsInline
           preload="auto"
-          aria-hidden="true"
-          tabIndex={-1}
+          aria-label="Continuous laptop, smartphone and smartwatch product showcase"
           onTimeUpdate={handleTimeUpdate}
-          onEnded={handleEnded}
-          data-playing={motionOk ? "true" : "false"}
+          onEnded={() => jumpTo(0)}
         >
-          <source src={VIDEO_SRC} type="video/mp4" />
+          <source src={`${BASE}/electronics.webm`} type="video/webm" />
+          <source src={`${BASE}/electronics.mp4`} type="video/mp4" />
         </video>
 
         <div className="category-stage-scrim" aria-hidden="true" />
@@ -155,7 +88,7 @@ export function CategoryShowcase({ tab, products, shelves }: Props) {
               type="button"
               className="category-arrow"
               onClick={() => step(-1)}
-              aria-label="Previous category"
+              aria-label="Previous product"
             >
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true">
                 <path d="M15 5 8 12l7 7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
@@ -168,7 +101,7 @@ export function CategoryShowcase({ tab, products, shelves }: Props) {
               type="button"
               className="category-arrow"
               onClick={() => step(1)}
-              aria-label="Next category"
+              aria-label="Next product"
             >
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" aria-hidden="true">
                 <path d="m9 5 7 7-7 7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
@@ -185,15 +118,7 @@ export function CategoryShowcase({ tab, products, shelves }: Props) {
           </p>
         </div>
 
-        {!motionOk ? (
-          <div className="category-stage-play">
-            <button type="button" className="category-play" onClick={() => jumpTo(SEGMENT_STARTS[0])}>
-              Play the walkthrough
-            </button>
-          </div>
-        ) : null}
-
-        <div className="category-stage-dots" role="tablist" aria-label="Walkthrough clip">
+        <div className="category-stage-dots" role="tablist" aria-label="Showcase product">
           {CLIPS.map((clip, index) => (
             <button
               key={clip.label}
@@ -203,10 +128,7 @@ export function CategoryShowcase({ tab, products, shelves }: Props) {
               aria-label={`Show ${clip.label}`}
               className="category-dot"
               data-active={index === clipIndex ? "true" : "false"}
-              onClick={() => {
-                setClipIndex(index);
-                jumpTo(SEGMENT_STARTS[index]);
-              }}
+              onClick={() => jumpTo(index)}
             />
           ))}
         </div>
