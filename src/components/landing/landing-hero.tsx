@@ -110,7 +110,7 @@ export function LandingHero({ categories }: Props) {
               worth buying. No infinite feed. No sponsored fog.
             </p>
             <div className="story-actions">
-              <Link href="/categories" className="story-button story-button-primary choose-category">
+              <Link href="/categories?tab=electronics" className="story-button story-button-primary choose-category">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
                   <rect x="3" y="4" width="7" height="7" rx="1.6" stroke="currentColor" strokeWidth="1.8" />
                   <rect x="14" y="4" width="7" height="7" rx="1.6" stroke="currentColor" strokeWidth="1.8" />
